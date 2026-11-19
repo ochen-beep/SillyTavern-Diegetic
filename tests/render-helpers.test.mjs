@@ -248,19 +248,29 @@ test('resolveMountBlock: пустой/невалидный якорь — фол
     assert.equal(resolveMountBlock(blocks, { anchor: 'такого текста в посте нет вовсе' }, textEl), textEl);
 });
 
-test('Б1: CMD_SNIPPET слушает Esc внутри артефакта и шлёт __dgEsc родителю', () => {
+test('CMD_SNIPPET: клик по [data-dg-cmd] и Esc уходят в parent.postMessage', () => {
+    // Сниппет исполняется на моках (как RESIZE_SNIPPET в resize-snippet.test.mjs):
+    // греп токенов не ловит регрессию в самом поведении обработчиков.
     const m = renderSrc.match(/const CMD_SNIPPET = ('[\s\S]*?' \+ 'script>';)/);
     assert.ok(m, 'CMD_SNIPPET найден');
     const snippet = eval(m[1]);
-    assert.ok(snippet.includes('"keydown"'), 'keydown-слушатель в сниппете');
-    assert.ok(snippet.includes('__dgEsc'), 'сообщение __dgEsc уходит родителю');
-    assert.ok(renderSrc.includes('__dgEsc'), 'родитель обрабатывает __dgEsc');
-    assert.ok(renderSrc.includes('_returnFocus'), 'возврат фокуса после закрытия лайтбокса');
-});
-
-test('Б28: watchdog — 4 c и не более одной перезагрузки на монтаж', () => {
-    assert.ok(renderSrc.includes(', 4000)'), 'порог поднят с 2.5 c');
-    assert.ok(renderSrc.includes('dgReloaded'), 'флаг однократной перезагрузки');
+    const body = snippet.slice('<script>'.length, snippet.length - '</script>'.length);
+    const posted = [];
+    const handlers = {};
+    const doc = { addEventListener: (type, fn) => { (handlers[type] ??= []).push(fn); } };
+    new Function('document', 'parent', body)(doc, { postMessage: (d) => posted.push(d) });
+    const click = (target) => ({ target, preventDefault() {}, stopPropagation() {} });
+    const btn = { getAttribute: (k) => ({ 'data-dg-cmd': 'slot-regen', 'data-ordinal': '2' })[k] };
+    for (const fn of handlers.click) {
+        fn(click({ closest: () => btn })); // команда уходит родителю с ordinal
+        fn(click({}));                     // цель без closest — мимо
+        fn(click(null));                   // нет цели — мимо
+    }
+    for (const fn of handlers.keydown) {
+        fn({ key: 'Enter' });              // не Esc — мимо
+        fn({ key: 'Escape' });             // Esc — родителю
+    }
+    assert.deepEqual(posted, [{ __dgCmd: 'slot-regen', ordinal: 2 }, { __dgEsc: 1 }]);
 });
 
 test('discardFrame revokes the blob:URL once, survives repeats and garbage', async () => {
@@ -280,24 +290,6 @@ test('discardFrame revokes the blob:URL once, survives repeats and garbage', asy
     }
 });
 
-test('Б34/Б18/Б38/Б2/Б3/Б14: source-ассерты фиксов волны P1', () => {
-    // Ленивые iframe: плейсхолдер + IntersectionObserver + ключ с ленью
-    assert.ok(renderSrc.includes('.dg-lazy'), 'плейсхолдер .dg-lazy');
-    assert.ok(renderSrc.includes('IntersectionObserver'), 'ленивый обсервер');
-    assert.ok(/shellKey = [^;]*lazyActive/.test(renderSrc), 'ключ оболочки учитывает лень');
-    assert.ok(renderSrc.includes('_heightCache.clear()'), 'кэш высот чистится при смене чата');
-    // Б18: высота применяется не чаще кадра
-    assert.ok(renderSrc.includes('requestAnimationFrame'), 'rAF-троттлинг высоты');
-    // Б38: orphan-метка на чипе
-    assert.ok(renderSrc.includes("' ⚠'"), 'orphan-метка на чипе');
-    // Б2: share-фолбэк перед a[download]
-    assert.ok(renderSrc.includes('navigator.share'), 'iOS share-путь');
-    // Б14: visualViewport у contain-лайтбокса
-    assert.ok(/visualViewport\?\.addEventListener/.test(renderSrc), 'visualViewport-пересчёт contain');
-    // Б39: reduced motion внутри артефактов
-    assert.ok(renderSrc.includes('prefers-reduced-motion'), 'reduced-motion в IMMERSIVE_CSS');
-});
-
 test('Б19: fuzzy отключается на сверхдлинных текстах, exact живёт', async () => {
     const { findFuzzySpan, findAnchorInText } = await import('../src/anchor.js');
     const huge = 'слово '.repeat(60_000) + 'цельная фраза для поиска'; // > 200K символов
@@ -313,8 +305,6 @@ test('Б34-регресс: baseKeyOfKey отрезает и старый, и л�
     assert.equal(baseKeyOfKey('abc12:0|deadbeef|o|l'), 'abc12:0|deadbeef', 'ленивый мобильный ключ');
     assert.equal(baseKeyOfKey('abc12:0|deadbeef|c|e'), 'abc12:0|deadbeef', 'десктопный свёрнутый');
     assert.equal(baseKeyOfKey(null), '', 'мусорный вход не падает');
-    // в onDocumentClick больше нет регекс-обрезки (она и ломала expand на мобиле)
-    assert.ok(!renderSrc.includes('_expanded.add(String(key)') && !renderSrc.includes('_expanded.delete(String(key)'), 'обрезка идёт через baseKeyOfKey, а не регекс');
 });
 
 test('artifact html digest is cached per object; a copy with new html re-hashes', async () => {

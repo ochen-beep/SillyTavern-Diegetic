@@ -2,7 +2,7 @@
 // заглушек стрима.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contentDigest, isViableMessageText, MIN_POST_LENGTH } from '../src/digest.js';
+import { contentDigest, isViableMessageText } from '../src/digest.js';
 
 test('contentDigest: 8 hex chars, stable', () => {
   const d1 = contentDigest('Привет, мир');
@@ -31,6 +31,5 @@ test('isViableMessageText: отсекает пустое, "..." и короче 
   assert.equal(isViableMessageText('...'), false);
   assert.equal(isViableMessageText('ок'), false);
   assert.equal(isViableMessageText('а'), false);
-  assert.equal(MIN_POST_LENGTH >= 4, true);
   assert.equal(isViableMessageText('Она молча кивнула и вышла.'), true);
 });

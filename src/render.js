@@ -693,7 +693,22 @@ function openPopup(artifact, msgId = null) {
     globalThis.visualViewport?.addEventListener?.('resize', onResize);
     // Команды из iframe попапа (✎/⟳) маппятся на артефакт через это описание —
     // у popup-iframe нет shell-предка в посте.
-    _popup = { el: overlay, frame, msgId, artifactId: artifact.id ?? null, onResize };
+    _popup = { el: overlay, frame, msgId, artifactId: artifact.id ?? null, onResize, digest: htmlDigest(artifact) };
+}
+
+/**
+ * Keep the lightbox in step with its artifact: payload writes (slot state,
+ * prompt, photo) reconcile the shells inside #chat only. Remounts the frame
+ * when the artifact's html changed; closes the lightbox once it is gone.
+ */
+function syncPopup() {
+    const p = _popup;
+    if (!p || p.artifactId === null) return;
+    const a = artifactByKey(p.msgId, p.artifactId);
+    if (!a) { closePopup(); return; }
+    if (htmlDigest(a) === p.digest) return;
+    p.digest = htmlDigest(a);
+    mountArtifactFrame(p.frame, patchStoredArtifact(String(a.html)));
 }
 
 let _editor = null;
@@ -956,6 +971,7 @@ export function reconcile({ only = null } = {}) {
         if (only && !only.has(Number(mesEl.getAttribute('mesid')))) continue;
         try { reconcileMes(mesEl); } catch (e) { console.warn('[Diegetic] reconcile:', e); }
     }
+    if (!only || only.has(_popup?.msgId)) syncPopup();
 }
 
 export function reconcileMessage(msgId) {

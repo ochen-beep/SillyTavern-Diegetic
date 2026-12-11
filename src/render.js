@@ -157,7 +157,7 @@ let _deps = null;
 /** Раскрытые в expand-режиме оболочки (baseKey). Рантайм, не настройка. */
 const _expanded = new Set();
 /** path → dataUrl (фото /user/images проксируются в data: — CORP: same-origin
- *  хоста не даёт opaque-iframe грузить их напрямую); null = загрузка идёт. */
+ *  хоста не даёт opaque-iframe грузить их напрямую). */
 const _imgCache = new Map();
 
 /** Сброс кэша фото при смене чата — data:-URL привязаны к чату, расти дальше не должны.
@@ -232,12 +232,7 @@ function mountFrameInShell(shell) {
     frame.className = FRAME_CLASS;
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.setAttribute('title', String(artifact.type || 'artifact'));
-    const html = patchStoredArtifact(artifact.html);
-    const frameHtml = () => frameDoc(withCachedImages(withImmersiveCss(html)) + RESIZE_SNIPPET + CMD_SNIPPET);
-    mountFrameHtml(frame, frameHtml());
-    if (/src="(\/user\/images\/[^"]+)"/.test(html)) {
-        warmImages(html).then(() => { if (frame.isConnected) mountFrameHtml(frame, frameHtml()); });
-    }
+    mountArtifactFrame(frame, patchStoredArtifact(artifact.html));
     if (ph) ph.replaceWith(frame);
     else shell.prepend(frame);
 }
@@ -342,16 +337,15 @@ function withCachedImages(html) {
 }
 
 /**
- * Фото из /user/images недоступны opaque-iframe напрямую (CORP: same-origin
- * хоста) — тянем их из родительского окна в data: и переливаем в готовый
- * iframe. Ошибка загрузки — исходный src остаётся (не наш хост — не чиним).
- * Возвращает промис: resolves, когда все пути html прогреты (успешно или нет).
+ * Fetch the photos of the html into data: URLs — an opaque-origin iframe cannot
+ * load /user/images directly (CORP: same-origin of the host). Resolves once
+ * every path is warm or has failed; a failed one keeps its host path. Callers
+ * that mount a frame wait for it (see mountArtifactFrame).
  */
 function warmImages(html) {
     const paths = [...new Set([...String(html).matchAll(/src="(\/user\/images\/[^"]+)"/g)].map(m => m[1]))]
         .filter(p => !_imgCache.has(p));
     return Promise.all(paths.map(p => {
-        _imgCache.set(p, null);
         return fetch(p)
             .then(r => r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`)))
             .then(blob => new Promise((res, rej) => {
@@ -477,6 +471,19 @@ function mountFrameHtml(frame, html) {
     }, 4000);
 }
 
+/**
+ * Mount an artifact frame in ONE navigation. Navigating the same iframe twice
+ * in a row (first without photos, then with them as data: URLs) can leave the
+ * second document without layout: it stays alive but measures zero, and the
+ * frame collapses to a sliver. Photos are therefore warmed before the mount.
+ * Needs the frame to be in the document by the time a cold fetch resolves.
+ */
+export function mountArtifactFrame(frame, html) {
+    const doc = () => frameDoc(withCachedImages(withImmersiveCss(html)) + RESIZE_SNIPPET + CMD_SNIPPET);
+    if (!/src="(\/user\/images\/[^"]+)"/.test(html)) { mountFrameHtml(frame, doc()); return; }
+    warmImages(html).then(() => { if (frame.isConnected) mountFrameHtml(frame, doc()); });
+}
+
 function buildShell(artifact, key, msgId) {
     const open = isOpen(artifact);
     const shell = document.createElement('div');
@@ -512,17 +519,8 @@ function buildShell(artifact, key, msgId) {
     frame.className = FRAME_CLASS;
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.setAttribute('title', String(artifact.type || 'artifact'));
-    const html = patchStoredArtifact(artifact.html);
-    const frameHtml = () => frameDoc(withCachedImages(withImmersiveCss(html)) + RESIZE_SNIPPET + CMD_SNIPPET);
-    mountFrameHtml(frame, frameHtml());
+    mountArtifactFrame(frame, patchStoredArtifact(artifact.html));
     shell.appendChild(frame);
-    // Догреть кэш фото и перелить в iframe, когда data: готовы. Без картинок
-    // перемонтаж не нужен: повторный mount = revoke+новый blob = мигание.
-    if (/src="(\/user\/images\/[^"]+)"/.test(html)) {
-        warmImages(html).then(() => {
-            if (frame.isConnected) mountFrameHtml(frame, frameHtml());
-        });
-    }
     // Меню действий (⤢ ⧉ ⤓ ✕) живёт вместе с показанным артефактом в любом
     // режиме; «Свернуть» добавляется только в expand-режиме.
     const mode = _deps?.settings?.().displayMode ?? 'inline';
@@ -668,14 +666,7 @@ function openPopup(artifact, msgId = null) {
     overlay.innerHTML = `<div class="dg-popup-backdrop" data-dg-close></div><section class="dg-popup-dialog" role="dialog" aria-modal="true"><header><strong>${escAttr(artifact.type || 'artifact')}</strong><button type="button" class="dg-popup-close" data-dg-close aria-label="${tr('Close', 'diegetic.slot.close')}">×</button></header></section>`;
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');
-    const html = withImmersiveCss(patchStoredArtifact(String(artifact.html)));
-    const frameHtml = () => frameDoc(withCachedImages(html) + RESIZE_SNIPPET + CMD_SNIPPET);
-    mountFrameHtml(frame, frameHtml());
-    if (/src="(\/user\/images\/[^"]+)"/.test(html)) {
-        warmImages(html).then(() => {
-            if (overlay.isConnected) mountFrameHtml(frame, frameHtml());
-        });
-    }
+    mountArtifactFrame(frame, patchStoredArtifact(String(artifact.html)));
     overlay.querySelector('.dg-popup-dialog').appendChild(frame);
     overlay.addEventListener('click', (e) => { if (e.target.closest('[data-dg-close]')) closePopup(); });
     document.body.appendChild(overlay);

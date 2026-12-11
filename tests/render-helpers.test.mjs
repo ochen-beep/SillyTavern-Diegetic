@@ -86,6 +86,42 @@ test('withSlotControls: слот получает ✎+⟳ с командами,
     assert.ok(out.indexOf('dg-slot-ctl') < out.indexOf('<b>ph</b>'), 'контролы — до плейсхолдера');
 });
 
+test('mountArtifactFrame: exactly one navigation per mount, photos warmed before it', async (t) => {
+    // Regression: mount → warm photos → mount again navigated the same iframe twice
+    // in a row; the second document could stay without layout, report zero height
+    // and collapse the frame to a sliver.
+    t.mock.timers.enable({ apis: ['setTimeout'] }); // the 4 s watchdog of mountFrameHtml
+    const { mountArtifactFrame, clearImageCache } = await import('../src/render.js');
+    clearImageCache();
+    const blobs = [];
+    const orig = { create: URL.createObjectURL, revoke: URL.revokeObjectURL, fetch: globalThis.fetch };
+    URL.createObjectURL = (b) => { blobs.push(b); return `blob:test-${blobs.length}`; };
+    URL.revokeObjectURL = () => {};
+    globalThis.fetch = async () => ({ ok: true, blob: async () => new Blob(['img']) });
+    globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/png;base64,AA=='; this.onload(); } };
+    const mkFrame = () => ({ dataset: {}, isConnected: true, navs: 0, addEventListener() {}, set src(v) { this.navs++; } });
+    const settle = () => new Promise(r => setImmediate(r));
+    try {
+        const art = '<body><img src="/user/images/a.png"><p>x</p></body>';
+        const cold = mkFrame();
+        mountArtifactFrame(cold, art);
+        assert.equal(cold.navs, 0, 'cold photo: nothing is navigated while it is being fetched');
+        await settle();
+        assert.equal(cold.navs, 1, 'one navigation, after the fetch');
+        const warm = mkFrame();
+        mountArtifactFrame(warm, art);
+        await settle();
+        assert.equal(warm.navs, 1, 'warm photo: still a single navigation, no re-mount');
+        assert.match(await blobs.at(-1).text(), /src="data:image\/png;base64,AA=="/);
+    } finally {
+        URL.createObjectURL = orig.create;
+        URL.revokeObjectURL = orig.revoke;
+        globalThis.fetch = orig.fetch;
+        delete globalThis.FileReader;
+        clearImageCache();
+    }
+});
+
 test('withSlotControls: loading-слот показывает ⏹ отмены вместо ⟳', () => {
     const loading = SLOT_HTML.replace('style=', 'data-dg-img-state="loading" style=');
     const out = withSlotControls(loading);

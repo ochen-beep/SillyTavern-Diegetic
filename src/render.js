@@ -275,6 +275,8 @@ const SLOT_CTL_CSS = '<style>'
     + 'opacity:0;transition:opacity .15s}'
     + '.dg-slot-regen{right:6px}.dg-slot-edit{right:32px}.dg-slot-cancel{right:6px}'
     + '[data-dg-img]:hover .dg-slot-ctl{opacity:1}'
+    // No hover on touch: the controls would never show there.
+    + '@media (hover:none){[data-dg-img] .dg-slot-ctl{opacity:1}}'
     + '[data-dg-img-state="loading"] .dg-slot-cancel{opacity:1}'
     + '[data-dg-img-state="loading"]::after{content:"";position:absolute;inset:0;z-index:20;'
     + 'background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.16) 50%,transparent 70%);'

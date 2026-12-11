@@ -86,6 +86,11 @@ test('withSlotControls: слот получает ✎+⟳ с командами,
     assert.ok(out.indexOf('dg-slot-ctl') < out.indexOf('<b>ph</b>'), 'контролы — до плейсхолдера');
 });
 
+test('withSlotControls: no hover (touch) — the controls stay visible', () => {
+    // A touch screen never matches :hover: hover-only controls are unreachable there.
+    assert.match(withSlotControls(SLOT_HTML), /@media \(hover:none\)\{\[data-dg-img\] \.dg-slot-ctl\{opacity:1\}\}/);
+});
+
 test('mountArtifactFrame: exactly one navigation per mount, photos warmed before it', async (t) => {
     // Regression: mount → warm photos → mount again navigated the same iframe twice
     // in a row; the second document could stay without layout, report zero height

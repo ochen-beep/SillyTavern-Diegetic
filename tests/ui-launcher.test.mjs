@@ -71,6 +71,11 @@ globalThis.MutationObserver = class {
     observe(target, options) { this.target = target; this.options = options; }
     disconnect() { this.disconnected = true; }
 };
+let squareWatchers = []; // ResizeObserver-стабы кнопки бара
+globalThis.ResizeObserver = class {
+    constructor(cb) { this.cb = cb; squareWatchers.push(this); }
+    observe() {}
+};
 
 const { ensureLauncher, clampFabPosition } = await import('../src/ui.js');
 
@@ -82,6 +87,7 @@ function resetDom() {
     ensureLauncher('post', () => {}); // снять то, что оставил прошлый тест в модуле
     created = new Set();
     observers = [];
+    squareWatchers = [];
     docq = {};
     body = makeNode('body');
     globalThis.document.body = body;
@@ -103,6 +109,23 @@ test('bar: хоста ещё нет — наблюдатель вооружён,
     assert.equal(btn.parentElement, host);
     btn._click({ preventDefault() {}, stopPropagation() {} });
     assert.equal(clicks.length, 1);
+});
+
+test("bar: the button stays square and follows the bar's live height", () => {
+    // Regression: the width was measured once at creation (26px); the other
+    // launchers arrived later and stretched the flex line to 36px — 26×36.
+    resetDom();
+    docq['#send_form'] = makeNode('send_form');
+    attachQrBar();
+    ensureLauncher('bar', () => {});
+    fire(observers[0]);
+    const btn = byId('dg-launcher-bar');
+    btn.offsetHeight = 26;
+    squareWatchers.at(-1).cb();
+    assert.equal(btn.style.width, '26px');
+    btn.offsetHeight = 36;
+    squareWatchers.at(-1).cb();
+    assert.equal(btn.style.width, '36px', 'the square follows the height, not the creation-time measurement');
 });
 
 test('bar: пересборка QR-бара уничтожила кнопку — наблюдатель пересоздаёт её в новом контейнере', () => {

@@ -435,27 +435,23 @@ function makeLauncherButton(id, cls, { fab = false } = {}) {
     return b;
 }
 
-/** Создать/перецепить кнопку бара в текущий хост. false — хоста ещё нет.
- *  Б11: при живой прицепленной кнопке функция не читает offsetHeight
- *  (forced reflow на каждой мутации #send_form при стриминге) — размер
- *  считается один раз при создании/перецеплении кнопки. */
+/** Create/attach the quick-bar button to its current host. false — no host yet.
+ *  No layout reads here: #send_form mutates on every streamed token. */
 function syncBarButton() {
     const host = getLauncherHost();
     if (!host) return false;
     const btn = document.getElementById('dg-launcher-bar')
-        || makeLauncherButton('dg-launcher-bar', 'qr--button menu_button interactable dg-launcher-btn');
-    let moved = false;
-    if (btn.parentElement !== host) { host.appendChild(btn); moved = true; }
-    // Квадрат по фактической высоте бара: в flex-ряду aspect-ratio проигрывает
-    // content-ширине, а fa-scroll уже соседних иконок — кнопка выглядит кособоко.
-    if (moved || btn.getAttribute?.('data-dg-sized') !== '1') {
-        const h = btn.offsetHeight;
-        if (h) {
-            btn.style.width = `${h}px`;
-            btn.setAttribute?.('data-dg-sized', '1');
-        }
-    }
+        || squareBarButton(makeLauncherButton('dg-launcher-bar', 'qr--button menu_button interactable dg-launcher-btn'));
+    if (btn.parentElement !== host) host.appendChild(btn);
     return true;
+}
+
+/** Keep the button square by the bar's LIVE height: the other launchers arrive
+ *  later and their min-heights stretch the flex line, so a one-time measurement
+ *  goes stale (26×36). In a flex row aspect-ratio loses to the content width. */
+function squareBarButton(btn) {
+    new ResizeObserver(() => { btn.style.width = `${btn.offsetHeight}px`; }).observe(btn);
+    return btn;
 }
 
 function disconnectLauncherObserver() {

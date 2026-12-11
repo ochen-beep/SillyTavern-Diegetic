@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { contentDigest } from '../src/digest.js';
 import { readVerifiedPayload, readRawPayload, stampPayload, writePayload, dgMessageId } from '../src/payload.js';
 import { _testSetEntries, readEntry } from '../src/store.js';
+import { parseImageSlots } from '../src/images.js';
 
 const PROSE = 'Она молча взяла телефон и вышла из комнаты.\n\nДверь закрылась.';
 const RESP = `<!--DIEGETIC {"type":"phone","anchor":"взяла телефон"}-->\n\`\`\`html\n<body><p>phone</p></body>\n\`\`\``;
@@ -324,6 +325,62 @@ test('fillImageSlots: мост игнорирует abort — canceled-гард 
         const html = readVerifiedPayload(msg, 0).artifacts[0].html;
         assert.ok(!html.includes('user/images/late.png'), 'позднее фото не вписано');
         assert.ok(!html.includes('data-dg-img-state'), 'слот сброшен из loading');
+    } finally { delete globalThis.URIS; }
+});
+
+/** URIS bridge stub: every generation hangs until its signal aborts. */
+function stubHangingBridge() {
+    const signals = [];
+    globalThis.URIS = {
+        ready: Promise.resolve(),
+        generate: (req, { signal }) => {
+            signals.push(signal);
+            return new Promise((_, rej) => signal.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))));
+        },
+    };
+    return signals;
+}
+const settle = () => new Promise(r => setTimeout(r, 10));
+const slotState = (msg, ordinal) => parseImageSlots(readVerifiedPayload(msg, 0).artifacts[0].html)[ordinal].state;
+
+test('fillImageSlots: a run replaced on the SAME slot keeps the loading state of its successor', async () => {
+    // ⟳ clicked again on a stale frame while the slot is generating: the
+    // replaced run unwinds after the new one has re-marked the slot loading.
+    const { deps, msg } = makeDeps();
+    seedSlotPayload(msg);
+    const signals = stubHangingBridge();
+    try {
+        const p = createPipeline(deps);
+        const first = p.fillImageSlots(0, { artifactId: 'd:0', onlyOrdinal: 0 });
+        await settle();
+        const second = p.fillImageSlots(0, { artifactId: 'd:0', onlyOrdinal: 0 });
+        await first;
+        assert.ok(signals[0].aborted, 'the superseded generation is cancelled');
+        assert.equal(slotState(msg, 0), 'loading', 'the running generation keeps its shimmer and cancel button');
+        deps.coordinator.abortKind(msg.extra.dg_id, 'fill');
+        await second;
+        assert.equal(slotState(msg, 0), null, 'a plain cancel still resets the slot');
+    } finally { delete globalThis.URIS; }
+});
+
+test('fillImageSlots: a run replaced on ANOTHER slot still releases its own slot', async () => {
+    const { deps, msg } = makeDeps();
+    writePayload(msg, 0, stampPayload(msg, 0, [
+        { id: 'd:0', type: 'photo', anchor: '', status: 'ok', html: '<body>'
+            + '<div data-dg-img="selfie: a" style="position:relative"></div>'
+            + '<div data-dg-img="scene: b" style="position:relative"></div></body>', bytes: 100, createdAt: 1, profileId: 'default' },
+    ]));
+    const signals = stubHangingBridge();
+    try {
+        const p = createPipeline(deps);
+        const all = p.fillImageSlots(0);                                    // slot 0 is generating
+        await settle();
+        const one = p.fillImageSlots(0, { artifactId: 'd:0', onlyOrdinal: 1 }); // ⟳ on slot 1 replaces that run
+        await all;
+        assert.equal(slotState(msg, 0), null, 'nobody generates slot 0 any more — it must not stay loading forever');
+        assert.equal(slotState(msg, 1), 'loading', 'slot 1 is generating');
+        deps.coordinator.abortKind(msg.extra.dg_id, 'fill');
+        await one;
     } finally { delete globalThis.URIS; }
 });
 

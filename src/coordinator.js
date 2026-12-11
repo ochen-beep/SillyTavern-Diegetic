@@ -19,7 +19,7 @@
 
 /**
  * @returns {{
- *   beginRun(messageId: number|string, kind?: 'gen'|'fill'): { id: string, token: number, ctrl: AbortController, revision: number, epoch: number, kind: 'gen'|'fill', canceled: boolean },
+ *   beginRun(messageId: number|string, kind?: 'gen'|'fill'): { id: string, token: number, ctrl: AbortController, revision: number, epoch: number, kind: 'gen'|'fill', canceled: boolean, replacedBy: object|null },
  *   isCurrent(run: { id: string, ctrl: AbortController, revision: number, epoch: number } | null | undefined): boolean,
  *   endRun(run: { id: string, ctrl: AbortController } | null | undefined): boolean,
  *   abortKind(messageId: number|string, kind: 'gen'|'fill'): boolean,
@@ -70,11 +70,14 @@ export function createGenerationCoordinator() {
      */
     function beginRun(messageId, kind = 'gen') {
         const id = String(messageId);
-        controllers[id]?.ctrl.abort();
         const run = {
             id, token: ++tokenSeq, ctrl: new AbortController(),
-            revision: revisionOf(id), epoch, kind, canceled: false,
+            revision: revisionOf(id), epoch, kind, canceled: false, replacedBy: null,
         };
+        // Linked before the abort fires: the replaced run unwinds asynchronously
+        // and reads this to tell "superseded on my own slot" from "cancelled".
+        if (controllers[id]) controllers[id].replacedBy = run;
+        controllers[id]?.ctrl.abort();
         controllers[id] = run;
         return run;
     }

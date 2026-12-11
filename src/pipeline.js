@@ -263,13 +263,17 @@ export function createPipeline(deps) {
             let firstError = null;
             for (const { artifactId: aid, slot } of targets) {
                 if (!mutateArtifact(baseDigest, aid, (html) => setSlotState(html, slot.ordinal, 'loading'))) return;
+                run.slot = `${aid}:${slot.ordinal}`;
+                // A newer run that took over THIS slot re-marks it loading before
+                // this run unwinds: that state is the successor's, not ours to reset.
+                const takenOver = () => run.replacedBy?.slot === run.slot;
                 try {
                     const res = await generateSlotImage(slot, { quality: s.imageQuality, imageSize: '1K', signal: run.ctrl.signal });
                     if (run.canceled) {
                         // Мост проигнорировал сигнал и всё же принёс фото: пользователь
                         // отказался — платный результат не вписываем (как run.canceled
                         // у генерации), слот назад в pending.
-                        mutateArtifact(baseDigest, aid, (html) => setSlotState(html, slot.ordinal, null));
+                        if (!takenOver()) mutateArtifact(baseDigest, aid, (html) => setSlotState(html, slot.ordinal, null));
                         return;
                     }
                     const ok = mutateArtifact(baseDigest, aid, (html) =>
@@ -282,7 +286,7 @@ export function createPipeline(deps) {
                     // всегда указывает на живую карточку.
                 } catch (e) {
                     if (e?.code === 'ABORTED' || e?.name === 'AbortError') {
-                        mutateArtifact(baseDigest, aid, (html) => setSlotState(html, slot.ordinal, null));
+                        if (!takenOver()) mutateArtifact(baseDigest, aid, (html) => setSlotState(html, slot.ordinal, null));
                         return;
                     }
                     if (!mutateArtifact(baseDigest, aid, (html) => setSlotState(html, slot.ordinal, 'error'))) return;
